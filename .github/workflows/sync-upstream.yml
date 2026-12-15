@@ -1,0 +1,57 @@
+name: Sync upstream
+
+# Keeps this fork's liuqin branch in step with document97/uefi-liuqin (branch liuqin).
+# A merge runs daily at 19:17 UTC (03:17 Asia/Shanghai). A conflict stops the
+# run and leaves the branch untouched, so a failure never leaves a half-merged
+# branch behind.
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: liuqin
+          fetch-depth: 0
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/document97/uefi-liuqin.git
+          git fetch --no-tags upstream liuqin
+          before="$(git rev-parse HEAD)"
+          if git merge --no-edit upstream/liuqin; then
+            after="$(git rev-parse HEAD)"
+            echo "merged ${before} -> ${after}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$before" = "$after" ]; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            git merge --abort || true
+            {
+              echo "Merge conflict with upstream/liuqin."
+              echo "The branch was left at ${before}; resolve the conflict manually."
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Push
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin liuqin
